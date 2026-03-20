@@ -1,113 +1,76 @@
-# step 1- install all required packages
-# langchain - core framework
-# langchain-google-genai - integrate with gemini models
-# langchain community - document loaders, utilities
-# python-dotenv - load env variables
-# pypdf and docx2txt - read pdf & word
-# langchain-text-splitters  - split text into chunks
-# langchain-classic - LLm Chain
-# langchain-core - prompt template
+# Step 1: Install required libraries
+# pypdf for PDF processing
+# docx2txt for DOCX processing
 
+!pip install -q pypdf docx2txt google-generativeai
 
-!pip install -q langchain langchain-google-genai langchain-community python-dotenv pypdf docx2txt langchain-text-splitters langchain-classic langchain-core
-
-# step 2 - importing libraries
-
-# import os - interact with env variables
-# files - upload files
-# userdata - access secrets stored in colab
-
-import os
+#STEP 2 - importing libraries
+import os # to interact with env variables
 from google.colab import files, userdata
+import google.generativeai as genai # For LLM interaction
+import pypdf # For PDF document loading
+import docx2txt # For DOCX document loading
 
-# LLM Wrapper for Google Gemini, it allows call gemini like chatbot
-from langchain_google_genai import ChatGoogleGenerativeAI
+# API KEY SETUP
+GOOGLE_API_KEY = userdata.get("GOOGLE_API_KEY")
+genai.configure(api_key=GOOGLE_API_KEY)
 
-# library to allow document of diff formats
-from langchain_community.document_loaders import PyPDFLoader, Docx2txtLoader, TextLoader
+# Step 3: LLM Initialization
+llm = genai.GenerativeModel(model_name='gemini-2.5-flash', generation_config={'temperature': 0.3})
 
-# split document into chunks
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-
-# helps to create structure prompt
-from langchain_core.prompts import PromptTemplate
-
-# all stps define above are put in chain
-from langchain_classic.chains import LLMChain
-
-# convert output into usable format
-from langchain_core.output_parsers import StrOutputParser
-
-# step 3 API Ket Setup
-os.environ["GOOGLE_API_KEY"] = userdata.get("GOOGLE_API_KEY")
-
-# step 4 - LLM & Output Parser
-
-llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash",temperature=0.8)
-output_parser = StrOutputParser()
-
-# step 5 - create prompt
+# Step 4: Prompt Template
 template = """
+you are going to work as AI Resume Screener
 
-You are going to work as AI Resume Screener
+Job Description: {job_description}
 
-Job Description:
-{job_description}
+Resume: {resume_text}
 
-Resume Text:
-{resume_text}
-
-Give a simple analysis:
-- FIT Score (0- 100)
-- Top 5 matching skills
-- Missing Important Skills
-- One-line Verdict
+Give me a simple analysis
+  - FIT Score ( 0 - 100)
+  - Top 5 matching skills
+  - Missing important Skills
+  - One-line verdict
 """
 
-prompt = PromptTemplate(template=template, input_variables=["job_description", "resume_text"])
-
-# combining all above predefined steps so that it can work together ( chains )
-chain = LLMChain(llm=llm, prompt=prompt, output_parser=output_parser)
-
-# step 6: Upload and extract text out of it ( chunks )
-
-print("Please upload your resume (PDF/DOCX/TXT):")
+# Step 5: Upload and extract text out of it
+print("Please upload your Resume(PDF, DOCX, TXT): ")
 uploaded = files.upload()
 if not uploaded:
-    raise ValueError("No file uploaded.")
+  raise ValueError("No file uploaded")
 
-# extrct format of uploaded document
 resume_path = list(uploaded.keys())[0]
 
-if resume_path.lower().endswith(".pdf"):
-    loader = PyPDFLoader(resume_path)
-elif resume_path.lower().endswith(".docx"):
-    loader = Docx2txtLoader(resume_path)
+resume_text = ""
+if resume_path.lower().endswith('.pdf'):
+  reader = pypdf.PdfReader(resume_path)
+  for page in reader.pages:
+      resume_text += page.extract_text() or ""
+elif resume_path.lower().endswith('.docx'):
+  resume_text = docx2txt.process(resume_path)
+elif resume_path.lower().endswith('.txt'):
+  with open(resume_path, 'r', encoding='utf-8') as f:
+      resume_text = f.read()
 else:
-    loader = TextLoader(resume_path, encoding="utf-8")
+  raise ValueError("Unsupported file type. Please upload a PDF, DOCX, or TXT file.")
 
-docs = loader.load()
-
-
-# split resume(document) into chunks
-splitter = RecursiveCharacterTextSplitter(
-    chunk_size=500, chunk_overlap=50
-)
-chunks = splitter.split_documents(docs)
-
-# conbining all chunks and removing extra spaces and overlap data
-resume_text = " ".join(c.page_content for c in chunks).strip()
-
-# error handling
+# Error handling
 if not resume_text:
-    raise ValueError("Could not extract text from uploaded file.")
+  raise ValueError("No text extracted from document")
 
-# step 7: run analysis and define job description
+# Basic text cleanup
+resume_text = ' '.join(resume_text.split()).strip() # Remove excessive whitespace
 
-job_description = """ We are hiring for a Lead Python Developer with experience in Python, AI, SQL, Cloud (AWS/GCP), and Data Analysis."""
+# Step 6: Run Analysis and define job description
 
-result = chain.run(job_description=job_description, resume_text=resume_text)
+job_description = """ We are hiring for lead python developer with experience in python, AI, SQL, cloud, ( AWS/GCP), Data Analysis."""
 
-print("====Result Analysis=====")
+# Format the prompt with the job description and resume text
+formatted_prompt = template.format(job_description=job_description, resume_text=resume_text)
+
+# Generate content using the LLM
+response = llm.generate_content(formatted_prompt)
+result = response.text
+
+print("======Result Analysis=====")
 print(result)
-
